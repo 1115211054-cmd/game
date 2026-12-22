@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NEON RUNNER 3D - 第一人稱跑酷</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 引入 Tone.js 用於生成音效 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #050510;
+            font-family: 'Orbitron', 'Noto Sans TC', sans-serif;
+            touch-action: none; /* 防止手機端滑動時觸發網頁捲動 */
+            user-select: none;
+        }
+
+        #game-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* 霓虹發光文字效果 */
+        .neon-text-cyan {
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.8), 0 0 20px rgba(0, 255, 255, 0.5);
+        }
+        .neon-text-pink {
+            text-shadow: 0 0 10px rgba(255, 0, 128, 0.8), 0 0 20px rgba(255, 0, 128, 0.5);
+        }
+        .neon-box {
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.4), inset 0 0 15px rgba(0, 255, 255, 0.2);
+            border: 1px solid rgba(0, 255, 255, 0.6);
+        }
+        .neon-btn {
+            background: linear-gradient(45deg, #00f2fe 0%, #4facfe 100%);
+            box-shadow: 0 0 20px rgba(0, 242, 254, 0.6);
+            transition: all 0.2s ease;
+        }
+        .neon-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px rgba(0, 242, 254, 0.9);
+        }
+        .neon-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* 速度線濾鏡特效 */
+        #speed-vignette {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 5;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0, 255, 255, 0.15) 100%);
+            transition: opacity 0.3s;
+        }
+
+        /* 撞擊紅光閃爍 */
+        #hit-flash {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 15;
+            background: rgba(255, 0, 80, 0.6);
+            opacity: 0;
+            transition: opacity 0.15s ease-out;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 3D 遊戲畫布容器 -->
+    <div id="game-container"></div>
+    
+    <!-- 視覺氛圍濾鏡 -->
+    <div id="speed-vignette"></div>
+    <div id="hit-flash"></div>
+
+    <!-- 遊戲中 HUD 介面 -->
+    <div id="hud" class="absolute inset-0 z-10 pointer-events-none hidden flex-col justify-between p-4 sm:p-6">
+        <div class="flex justify-between items-start w-full">
+            <!-- 左上角：分數與能量球 -->
+            <div class="bg-black/50 backdrop-blur-md rounded-xl p-3 sm:p-4 neon-box">
+                <div class="text-xs text-cyan-300 tracking-widest">SCORE</div>
+                <div id="score-display" class="text-2xl sm:text-4xl font-black text-white neon-text-cyan">0</div>
+                <div class="flex items-center gap-2 mt-1">
+                    <span class="inline-block w-3 h-3 rounded-full bg-yellow-400 shadow-[0_0_8px_#facc15]"></span>
+                    <span id="coins-display" class="text-sm sm:text-base font-bold text-yellow-300">0</span>
+                </div>
+            </div>
+
+            <!-- 右上角：速度與最高分 -->
+            <div class="bg-black/50 backdrop-blur-md rounded-xl p-3 sm:p-4 text-right neon-box">
+                <div class="text-xs text-pink-400 tracking-widest">BEST</div>
+                <div id="highscore-display" class="text-lg sm:text-2xl font-bold text-white">0</div>
+                <div class="text-xs text-cyan-300 mt-1">SPEED: <span id="speed-display" class="font-bold">1.0</span>x</div>
+            </div>
+        </div>
+
+        <!-- 底部操作提示 (僅在大螢幕或剛開始顯示) -->
+        <div class="w-full flex justify-center pb-2 opacity-60">
+            <div class="bg-black/40 px-4 py-1.5 rounded-full text-xs text-cyan-200 tracking-wider border border-cyan-500/30 hidden sm:block">
+                [A / D] 或 [← / →] 切換跑道 &nbsp;|&nbsp; [W / Space] 跳躍 &nbsp;|&nbsp; [S / ↓] 滑行
+            </div>
+            <div class="bg-black/40 px-4 py-1.5 rounded-full text-xs text-cyan-200 tracking-wider border border-cyan-500/30 sm:hidden">
+                滑動螢幕控制移動、跳躍與滑行
+            </div>
+        </div>
+    </div>
+
+    <!-- 開始畫面 Overlay -->
+    <div id="start-screen" class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div class="text-center max-w-md w-full bg-slate-900/80 border border-cyan-400/50 rounded-2xl p-6 sm:p-10 shadow-[0_0_40px_rgba(0,255,255,0.2)]">
+            <h1 class="text-4xl sm:text-5xl font-black text-white tracking-wider neon-text-cyan mb-2">
+                NEON<br><span class="text-pink-500 neon-text-pink">RUNNER</span>
+            </h1>
+            <p class="text-cyan-200/80 text-sm sm:text-base mb-8 tracking-widest">第一人稱 3D 極限跑酷</p>
+
+            <!-- 操作說明圖示 -->
+            <div class="grid grid-cols-3 gap-2 mb-8 text-xs text-gray-300">
+                <div class="bg-black/50 p-2 rounded-lg border border-white/10">
+                    <div class="text-cyan-400 font-bold text-base mb-1">← / →</div>
+                    <div>左右閃避</div>
+                </div>
+                <div class="bg-black/50 p-2 rounded-lg border border-white/10">
+                    <div class="text-cyan-400 font-bold text-base mb-1">↑ / Space</div>
+                    <div>躍過矮牆</div>
+                </div>
+                <div class="bg-black/50 p-2 rounded-lg border border-white/10">
+                    <div class="text-cyan-400 font-bold text-base mb-1">↓ / S</div>
+                    <div>滑過雷射</div>
+                </div>
+            </div>
+
+            <button id="start-btn" class="neon-btn w-full py-4 rounded-xl text-slate-950 font-black text-xl tracking-widest cursor-pointer">
+                開始奔跑
+            </button>
+        </div>
+    </div>
+
+    <!-- 遊戲結束畫面 Overlay -->
+    <div id="gameover-screen" class="absolute inset-0 z-20 hidden flex-col items-center justify-center bg-black/75 backdrop-blur-md p-4">
+        <div class="text-center max-w-sm w-full bg-slate-900/90 border border-pink-500/60 rounded-2xl p-8 shadow-[0_0_50px_rgba(255,0,128,0.3)]">
+            <h2 class="text-3xl sm:text-4xl font-black text-pink-500 neon-text-pink mb-6 tracking-wider">CRASHED</h2>
+            
+            <div class="space-y-3 mb-8 bg-black/50 p-4 rounded-xl border border-white/10">
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-400 text-sm">最終分數</span>
+                    <span id="final-score" class="text-2xl font-black text-white neon-text-cyan">0</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-400 text-sm">收集能量球</span>
+                    <span id="final-coins" class="text-xl font-bold text-yellow-400">0</span>
+                </div>
+                <div class="h-px bg-white/10 my-2"></div>
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-400 text-sm">歷史最高</span>
+                    <span id="final-highscore" class="text-lg font-bold text-pink-400">0</span>
+                </div>
+            </div>
+
+            <button id="restart-btn" class="neon-btn w-full py-4 rounded-xl text-slate-950 font-black text-lg tracking-widest cursor-pointer">
+                再次挑戰
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ==========================================
+         * 1. 遊戲全域設定與狀態變數
+         * ==========================================
+         */
+        const CONFIG = {
+            laneWidth: 3.2,         // 單條跑道寬度
+            lanes: [-1, 0, 1],      // 三條跑道索引 (-1: 左, 0: 中, 1: 右)
+            playerHeight: 1.7,      // 第一人稱攝影機正常高度
+            slideHeight: 0.65,      // 滑行時的攝影機高度
+            jumpVelocity: 15.5,     // 跳躍初速度
+            gravity: 42,            // 重力加速度
+            baseSpeed: 28,          // 基礎前進速度
+            maxSpeed: 65,           // 最大前進速度
+            speedIncrement: 0.35,   // 每秒增加的速度
+            spawnDistance: 130,     // 障礙物生成的 Z 軸距離
+            trackWidth: 11          // 跑道總寬度
+        };
+
+        let gameState = {
+            isPlaying: false,
+            score: 0,
+            coins: 0,
+            highScore: parseInt(localStorage.getItem('neonRunnerHighScore')) || 0,
+            speed: CONFIG.baseSpeed,
+            distance: 0,
+            currentLane: 0,         // 目標跑道索引 (-1, 0, 1)
+            playerX: 0,             // 目前攝影機 X 座標
+            playerY: CONFIG.playerHeight,
+            velocityY: 0,
+            isJumping: false,
+            isSliding: false,
+            slideTimer: 0,
+            tiltAngle: 0,           // 切換跑道時的鏡頭傾斜角
+            headBobTimer: 0,        // 跑步時的鏡頭晃動計時器
+            spawnTimer: 0
+        };
+
+        // Three.js 核心物件
+        let scene, camera, renderer, clock;
+        let obstacles = [];
+        let collectibles = [];
+        let gridFloor, leftWalls = [], rightWalls = [];
+        let speedParticles;
+
+        // DOM 元素快取
+        const container = document.getElementById('game-container');
+        const hud = document.getElementById('hud');
+        const startScreen = document.getElementById('start-screen');
+        const gameoverScreen = document.getElementById('gameover-screen');
+        const scoreDisplay = document.getElementById('score-display');
+        const coinsDisplay = document.getElementById('coins-display');
+        const highscoreDisplay = document.getElementById('highscore-display');
+        const speedDisplay = document.getElementById('speed-display');
+        const hitFlash = document.getElementById('hit-flash');
+
+        /**
+         * ==========================================
+         * 2. Tone.js 音效系統 (無須外部音檔)
+         * ==========================================
+         */
+        let synth, coinSynth, crashSynth;
+        let audioInitialized = false;
+
+        function initAudio() {
+            if (audioInitialized) return;
+            try {
+                Tone.start();
+                synth = new Tone.Synth({
+                    oscillator: { type: 'triangle' },
+                    envelope: { attack: 0.01, decay: 0.1, sustain: 0, release: 0.1 }
+                }).toDestination();
+                
+                coinSynth = new Tone.PolySynth(Tone.Synth).toDestination();
+                coinSynth.volume.value = -8;
+
+                crashSynth = new Tone.NoiseSynth({
+                    noise: { type: 'white' },
+                    envelope: { attack: 0.01, decay: 0.4, sustain: 0, release: 0.2 }
+                }).toDestination();
+                crashSynth.volume.value = -5;
+
+                audioInitialized = true;
+            } catch (e) {
+                console.warn('音效初始化失敗:', e);
+            }
+        }
+
+        function playSound(type) {
+            if (!audioInitialized) return;
+            try {
+                if (type === 'move') synth.triggerAttackRelease('C4', '32n');
+                if (type === 'jump') synth.triggerAttackRelease('E4', '16n');
+                if (type === 'slide') synth.triggerAttackRelease('A2', '16n');
+                if (type === 'coin') coinSynth.triggerAttackRelease(['B5', 'E6'], '16n');
+                if (type === 'crash') crashSynth.triggerAttackRelease('8n');
+            } catch (e) {}
+        }
+
+        /**
+         * ==========================================
+         * 3. Three.js 場景初始化
+         * ==========================================
+         */
+        function initThree() {
+            // 建立場景與深邃賽博龐克霧氣
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050510);
+            scene.fog = new THREE.FogExp2(0x050510, 0.016);
+
+            // 建立第一人稱攝影機
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+            camera.position.set(0, CONFIG.playerHeight, 0);
+
+            // 建立渲染器
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            clock = new THREE.Clock();
+
+            // 光源設定
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0x00ffff, 1.0);
+            dirLight.position.set(10, 20, 10);
+            scene.add(dirLight);
+
+            const pinkLight = new THREE.DirectionalLight(0xff0080, 0.8);
+            pinkLight.position.set(-10, 10, -20);
+            scene.add(pinkLight);
+
+            // 建立動態網格地板
+            createTrack();
+            // 建立兩側霓虹建築群
+            createSidePillars();
+            // 建立高速粒子流
+            createSpeedParticles();
+
+            // 監聽視窗大小變化
+            window.addEventListener('resize', onWindowResize);
+            highscoreDisplay.textContent = gameState.highScore;
+        }
+
+        function createTrack() {
+            // 主路面
+            const roadGeo = new THREE.PlaneGeometry(CONFIG.trackWidth, 260);
+            const roadMat = new THREE.MeshStandardMaterial({
+                color: 0x0a0a1a,
+                roughness: 0.4,
+                metalness: 0.6
+            });
+            const road = new THREE.Mesh(roadGeo, roadMat);
+            road.rotation.x = -Math.PI / 2;
+            road.position.z = -100;
+            scene.add(road);
+
+            // 動態移動的霓虹網格輔助線
+            gridFloor = new THREE.GridHelper(260, 65, 0x00ffff, 0x220066);
+            gridFloor.position.set(0, 0.02, -100);
+            scene.add(gridFloor);
+
+            // 三條跑道的發光分隔線
+            const lineGeo = new THREE.PlaneGeometry(0.12, 260);
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0x00ffff });
+            
+            [-CONFIG.laneWidth / 2, CONFIG.laneWidth / 2].forEach(x => {
+                const line = new THREE.Mesh(lineGeo, lineMat);
+                line.rotation.x = -Math.PI / 2;
+                line.position.set(x, 0.03, -100);
+                scene.add(line);
+            });
+
+            // 跑道兩側發光邊界護欄
+            const edgeMat = new THREE.MeshBasicMaterial({ color: 0xff0080 });
+            [-CONFIG.trackWidth / 2, CONFIG.trackWidth / 2].forEach(x => {
+                const edge = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 260), edgeMat);
+                edge.position.set(x, 0.2, -100);
+                scene.add(edge);
+            });
+        }
+
+        function createSidePillars() {
+            const pillarGeo = new THREE.BoxGeometry(2, 18, 2);
+            const matCyan = new THREE.MeshStandardMaterial({
+                color: 0x111122,
+                emissive: 0x004466,
+                roughness: 0.3
+            });
+            const matPink = new THREE.MeshStandardMaterial({
+                color: 0x111122,
+                emissive: 0x550033,
+                roughness: 0.3
+            });
+
+            for (let i = 0; i < 18; i++) {
+                const z = -i * 12;
+                const heightScale = 0.7 + Math.random() * 1.5;
+
+                const leftPillar = new THREE.Mesh(pillarGeo, i % 2 === 0 ? matCyan : matPink);
+                leftPillar.position.set(-CONFIG.trackWidth / 2 - 4.5, (18 * heightScale) / 2 - 2, z);
+                leftPillar.scale.y = heightScale;
+                scene.add(leftPillar);
+                leftWalls.push(leftPillar);
+
+                const rightPillar = new THREE.Mesh(pillarGeo, i % 2 === 0 ? matPink : matCyan);
+                rightPillar.position.set(CONFIG.trackWidth / 2 + 4.5, (18 * heightScale) / 2 - 2, z);
+                rightPillar.scale.y = heightScale;
+                scene.add(rightPillar);
+                rightWalls.push(rightPillar);
+            }
+        }
+
+        function createSpeedParticles() {
+            const count = 120;
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+
+            for (let i = 0; i < count; i++) {
+                pos[i * 3] = (Math.random() - 0.5) * 30;
+                pos[i * 3 + 1] = Math.random() * 12 + 0.5;
+                pos[i * 3 + 2] = -Math.random() * 140;
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({
+                color: 0x00ffff,
+                size: 0.18,
+                transparent: true,
+                opacity: 0.7
+            });
+            speedParticles = new THREE.Points(geo, mat);
+            scene.add(speedParticles);
+        }
+
+        /**
+         * ==========================================
+         * 4. 障礙物與能量球生成系統
+         * ==========================================
+         */
+        function spawnRow() {
+            // 隨機決定這排障礙物的類型配置，確保至少有一條安全路徑
+            const laneIndices = [0, 1, 2];
+            // 洗牌跑道
+            laneIndices.sort(() => Math.random() - 0.5);
+
+            const obstacleCount = Math.random() > 0.45 ? 2 : 1; // 1 或 2 個障礙物
+
+            for (let i = 0; i < obstacleCount; i++) {
+                const lane = CONFIG.lanes[laneIndices[i]];
+                const x = lane * CONFIG.laneWidth;
+                const rand = Math.random();
+
+                if (rand < 0.35) {
+                    // 類型 A: 矮障礙 (需跳躍)
+                    createObstacle('low', x, CONFIG.spawnDistance);
+                } else if (rand < 0.65) {
+                    // 類型 B: 高空雷射橫桿 (需滑行)
+                    createObstacle('high', x, CONFIG.spawnDistance);
+                } else {
+                    // 類型 C: 全高牆壁 (需閃避)
+                    createObstacle('wall', x, CONFIG.spawnDistance);
+                }
+            }
+
+            // 在安全跑道上隨機生成能量球 (金幣)
+            if (Math.random() > 0.25) {
+                const safeLane = CONFIG.lanes[laneIndices[2]];
+                const x = safeLane * CONFIG.laneWidth;
+                const y = Math.random() > 0.7 ? 2.4 : 1.0; // 有時放在空中鼓勵跳躍
+                createCoin(x, y, CONFIG.spawnDistance);
+            }
+        }
+
+        function createObstacle(type, x, z) {
+            let mesh;
+            if (type === 'low') {
+                // 發光橘紅矮路障
+                const geo = new THREE.BoxGeometry(CONFIG.laneWidth - 0.5, 1.0, 0.8);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0xff4400,
+                    emissive: 0xff1100,
+                    emissiveIntensity: 0.7
+                });
+                mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, 0.5, -z);
+                mesh.userData = { type: 'low', width: CONFIG.laneWidth - 0.6, minY: 0, maxY: 1.05 };
+            } else if (type === 'high') {
+                // 高空霓虹雷射門 (上方阻擋，下方可滑過)
+                const group = new THREE.Group();
+                const barGeo = new THREE.BoxGeometry(CONFIG.laneWidth - 0.3, 1.4, 0.4);
+                const barMat = new THREE.MeshStandardMaterial({
+                    color: 0xff0080,
+                    emissive: 0xff0080,
+                    emissiveIntensity: 0.9
+                });
+                const bar = new THREE.Mesh(barGeo, barMat);
+                bar.position.y = 1.9;
+                group.add(bar);
+
+                // 兩側支柱
+                const postGeo = new THREE.BoxGeometry(0.18, 2.6, 0.18);
+                const postMat = new THREE.MeshStandardMaterial({ color: 0x333344 });
+                const leftPost = new THREE.Mesh(postGeo, postMat);
+                leftPost.position.set(-CONFIG.laneWidth / 2 + 0.2, 1.3, 0);
+                const rightPost = new THREE.Mesh(postGeo, postMat);
+                rightPost.position.set(CONFIG.laneWidth / 2 - 0.2, 1.3, 0);
+                group.add(leftPost, rightPost);
+
+                group.position.set(x, 0, -z);
+                group.userData = { type: 'high', width: CONFIG.laneWidth - 0.5, minY: 1.15, maxY: 2.6 };
+                mesh = group;
+            } else {
+                // 高聳能量牆
+                const geo = new THREE.BoxGeometry(CONFIG.laneWidth - 0.4, 3.6, 1.2);
+                const mat = new THREE.MeshStandardMaterial({
+                    color: 0x8800ff,
+                    emissive: 0x5500aa,
+                    emissiveIntensity: 0.6
+                });
+                mesh = new THREE.Mesh(geo, mat);
+                mesh.position.set(x, 1.8, -z);
+                mesh.userData = { type: 'wall', width: CONFIG.laneWidth - 0.5, minY: 0, maxY: 3.6 };
+            }
+
+            scene.add(mesh);
+            obstacles.push(mesh);
+        }
+
+        function createCoin(x, y, z) {
+            const geo = new THREE.OctahedronGeometry(0.45, 0);
+            const mat = new THREE.MeshStandardMaterial({
+                color: 0xffdd00,
+                emissive: 0xffaa00,
+                emissiveIntensity: 0.8,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+            const coin = new THREE.Mesh(geo, mat);
+            coin.position.set(x, y, -z);
+            scene.add(coin);
+            collectibles.push(coin);
+        }
+
+        /**
+         * ==========================================
+         * 5. 玩家輸入控制 (鍵盤 + 手機滑動)
+         * ==========================================
+         */
+        function moveLeft() {
+            if (!gameState.isPlaying) return;
+            if (gameState.currentLane > -1) {
+                gameState.currentLane--;
+                playSound('move');
+            }
+        }
+
+        function moveRight() {
+            if (!gameState.isPlaying) return;
+            if (gameState.currentLane < 1) {
+                gameState.currentLane++;
+                playSound('move');
+            }
+        }
+
+        function jump() {
+            if (!gameState.isPlaying) return;
+            if (!gameState.isJumping) {
+                gameState.isJumping = true;
+                gameState.isSliding = false;
+                gameState.velocityY = CONFIG.jumpVelocity;
+                playSound('jump');
+            }
+        }
+
+        function slide() {
+            if (!gameState.isPlaying) return;
+            if (gameState.isJumping) {
+                // 在空中按下蹲可快速俯衝落地
+                gameState.velocityY = -25;
+            }
+            gameState.isSliding = true;
+            gameState.slideTimer = 0.7; // 滑行持續時間
+            playSound('slide');
+        }
+
+        // 鍵盤事件
+        window.addEventListener('keydown', (e) => {
+            if (['ArrowLeft', 'KeyA'].includes(e.code)) moveLeft();
+            if (['ArrowRight', 'KeyD'].includes(e.code)) moveRight();
+            if (['ArrowUp', 'KeyW', 'Space'].includes(e.code)) {
+                e.preventDefault();
+                jump();
+            }
+            if (['ArrowDown', 'KeyS'].includes(e.code)) {
+                e.preventDefault();
+                slide();
+            }
+        });
+
+        // 手機觸控滑動事件
+        let touchStartX = 0;
+        let touchStartY = 0;
+
+        window.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+        }, { passive: true });
+
+        window.addEventListener('touchend', (e) => {
+            if (!gameState.isPlaying) return;
+            const dx = e.changedTouches[0].screenX - touchStartX;
+            const dy = e.changedTouches[0].screenY - touchStartY;
+            const minSwipe = 30;
+
+            if (Math.abs(dx) > Math.abs(dy)) {
+                if (Math.abs(dx) > minSwipe) {
+                    if (dx > 0) moveRight();
+                    else moveLeft();
+                }
+            } else {
+                if (Math.abs(dy) > minSwipe) {
+                    if (dy < 0) jump();
+                    else slide();
+                }
+            }
+        }, { passive: true });
+
+        /**
+         * ==========================================
+         * 6. 遊戲主迴圈與物理碰撞更新
+         * ==========================================
+         */
+        function startGame() {
+            initAudio();
+
+            // 清除舊物件
+            obstacles.forEach(obj => scene.remove(obj));
+            collectibles.forEach(obj => scene.remove(obj));
+            obstacles = [];
+            collectibles = [];
+
+            // 重置狀態
+            gameState.isPlaying = true;
+            gameState.score = 0;
+            gameState.coins = 0;
+            gameState.speed = CONFIG.baseSpeed;
+            gameState.distance = 0;
+            gameState.currentLane = 0;
+            gameState.playerX = 0;
+            gameState.playerY = CONFIG.playerHeight;
+            gameState.velocityY = 0;
+            gameState.isJumping = false;
+            gameState.isSliding = false;
+            gameState.slideTimer = 0;
+            gameState.spawnTimer = 0.5;
+
+            camera.position.set(0, CONFIG.playerHeight, 0);
+            camera.rotation.set(0, 0, 0);
+
+            startScreen.classList.add('hidden');
+            gameoverScreen.classList.add('hidden');
+            hud.classList.remove('hidden');
+            hud.classList.add('flex');
+
+            clock.getDelta(); // 重置 delta
+        }
+
+        function gameOver() {
+            gameState.isPlaying = false;
+            playSound('crash');
+
+            // 閃紅光特效
+            hitFlash.style.opacity = '1';
+            setTimeout(() => { hitFlash.style.opacity = '0'; }, 180);
+
+            // 更新最高分
+            const finalScore = Math.floor(gameState.score);
+            if (finalScore > gameState.highScore) {
+                gameState.highScore = finalScore;
+                localStorage.setItem('neonRunnerHighScore', gameState.highScore);
+            }
+
+            document.getElementById('final-score').textContent = finalScore;
+            document.getElementById('final-coins').textContent = gameState.coins;
+            document.getElementById('final-highscore').textContent = gameState.highScore;
+            highscoreDisplay.textContent = gameState.highScore;
+
+            hud.classList.add('hidden');
+            gameoverScreen.classList.remove('hidden');
+            gameoverScreen.classList.add('flex');
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05); // 限制最大 dt 防止穿牆
+
+            if (gameState.isPlaying) {
+                // 1. 速度與分數更新
+                gameState.speed = Math.min(CONFIG.maxSpeed, gameState.speed + CONFIG.speedIncrement * dt);
+                const moveDist = gameState.speed * dt;
+                gameState.distance += moveDist;
+                gameState.score += moveDist * 0.5;
+
+                // 2. 攝影機平滑左右移動與傾斜 (沉浸感關鍵)
+                const targetX = gameState.currentLane * CONFIG.laneWidth;
+                const diffX = targetX - gameState.playerX;
+                gameState.playerX += diffX * 14 * dt;
+
+                // 左右切換時鏡頭微幅傾斜 (Roll)
+                const targetTilt = -diffX * 0.045;
+                gameState.tiltAngle += (targetTilt - gameState.tiltAngle) * 12 * dt;
+
+                // 3. 跳躍與滑行物理計算
+                if (gameState.isSliding) {
+                    gameState.slideTimer -= dt;
+                    if (gameState.slideTimer <= 0) {
+                        gameState.isSliding = false;
+                    }
+                }
+
+                if (gameState.isJumping) {
+                    gameState.playerY += gameState.velocityY * dt;
+                    gameState.velocityY -= CONFIG.gravity * dt;
+
+                    if (gameState.playerY <= CONFIG.playerHeight) {
+                        gameState.playerY = CONFIG.playerHeight;
+                        gameState.velocityY = 0;
+                        gameState.isJumping = false;
+                    }
+                } else {
+                    const targetHeight = gameState.isSliding ? CONFIG.slideHeight : CONFIG.playerHeight;
+                    gameState.playerY += (targetHeight - gameState.playerY) * 16 * dt;
+                }
+
+                // 跑步時的輕微上下晃動 (Head Bobbing)
+                let bobOffset = 0;
+                if (!gameState.isJumping && !gameState.isSliding) {
+                    gameState.headBobTimer += dt * (gameState.speed * 0.45);
+                    bobOffset = Math.sin(gameState.headBobTimer) * 0.06;
+                }
+
+                // 套用攝影機位置與角度
+                camera.position.x = gameState.playerX;
+                camera.position.y = gameState.playerY + bobOffset;
+                camera.rotation.z = gameState.tiltAngle;
+                // 動態 FOV 增強速度感
+                const targetFOV = 75 + (gameState.speed - CONFIG.baseSpeed) * 0.45;
+                camera.fov += (targetFOV - camera.fov) * 4 * dt;
+                camera.updateProjectionMatrix();
+
+                // 4. 網格地板與兩側建築滾動
+                gridFloor.position.z = (gridFloor.position.z + moveDist) % 4;
+                leftWalls.forEach(w => {
+                    w.position.z += moveDist;
+                    if (w.position.z > 15) w.position.z -= 18 * 12;
+                });
+                rightWalls.forEach(w => {
+                    w.position.z += moveDist;
+                    if (w.position.z > 15) w.position.z -= 18 * 12;
+                });
+
+                // 5. 高速粒子流
+                const pPositions = speedParticles.geometry.attributes.position.array;
+                for (let i = 0; i < pPositions.length; i += 3) {
+                    pPositions[i + 2] += moveDist * 1.6;
+                    if (pPositions[i + 2] > 5) {
+                        pPositions[i + 2] = -135;
+                    }
+                }
+                speedParticles.geometry.attributes.position.needsUpdate = true;
+
+                // 6. 生成障礙物
+                gameState.spawnTimer -= dt;
+                if (gameState.spawnTimer <= 0) {
+                    spawnRow();
+                    // 隨著速度加快，縮短生成間隔，但保持合理的反應時間
+                    gameState.spawnTimer = Math.max(0.55, 36 / gameState.speed);
+                }
+
+                // 7. 移動障礙物與碰撞偵測
+                for (let i = obstacles.length - 1; i >= 0; i--) {
+                    const obs = obstacles[i];
+                    obs.position.z += moveDist;
+
+                    // 碰撞判斷 (Z軸接近玩家位置)
+                    if (obs.position.z > -0.7 && obs.position.z < 0.7) {
+                        const dx = Math.abs(obs.position.x - gameState.playerX);
+                        if (dx < obs.userData.width * 0.45) {
+                            const headY = gameState.playerY;
+                            const feetY = gameState.isSliding ? 0 : gameState.playerY - CONFIG.playerHeight;
+
+                            if (obs.userData.type === 'low' && feetY < obs.userData.maxY - 0.15) {
+                                gameOver();
+                            } else if (obs.userData.type === 'high' && headY > obs.userData.minY - 0.1) {
+                                gameOver();
+                            } else if (obs.userData.type === 'wall') {
+                                gameOver();
+                            }
+                        }
+                    }
+
+                    // 超出攝影機後方後移除
+                    if (obs.position.z > 10) {
+                        scene.remove(obs);
+                        obstacles.splice(i, 1);
+                    }
+                }
+
+                // 8. 移動能量球與吃金幣判斷
+                for (let i = collectibles.length - 1; i >= 0; i--) {
+                    const coin = collectibles[i];
+                    coin.position.z += moveDist;
+                    coin.rotation.y += dt * 3;
+                    coin.rotation.x += dt * 2;
+
+                    const dx = Math.abs(coin.position.x - gameState.playerX);
+                    const dz = Math.abs(coin.position.z);
+                    const dy = Math.abs(coin.position.y - (gameState.playerY - 0.3));
+
+                    if (dx < 1.3 && dz < 1.3 && dy < 1.5) {
+                        playSound('coin');
+                        gameState.coins++;
+                        gameState.score += 50;
+                        scene.remove(coin);
+                        collectibles.splice(i, 1);
+                        continue;
+                    }
+
+                    if (coin.position.z > 10) {
+                        scene.remove(coin);
+                        collectibles.splice(i, 1);
+                    }
+                }
+
+                // 9. 更新 HUD
+                scoreDisplay.textContent = Math.floor(gameState.score);
+                coinsDisplay.textContent = gameState.coins;
+                speedDisplay.textContent = (gameState.speed / CONFIG.baseSpeed).toFixed(1);
+            } else {
+                // 等待畫面時的背景慢速巡航動畫
+                const idleMove = 10 * dt;
+                gridFloor.position.z = (gridFloor.position.z + idleMove) % 4;
+                leftWalls.forEach(w => {
+                    w.position.z += idleMove;
+                    if (w.position.z > 15) w.position.z -= 18 * 12;
+                });
+                rightWalls.forEach(w => {
+                    w.position.z += idleMove;
+                    if (w.position.z > 15) w.position.z -= 18 * 12;
+                });
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // 綁定按鈕事件
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', startGame);
+
+        // 頁面載入完成後啟動 3D 場景與動畫迴圈
+        window.onload = function () {
+            initThree();
+            animate();
+        };
+    </script>
+</body>
+</html>
